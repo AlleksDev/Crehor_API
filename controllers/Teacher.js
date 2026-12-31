@@ -1,76 +1,54 @@
-const { Teacher } = require('../models');
+const { Teacher, Specialism, Schedule, User, connection } = require('../models');
+const { ErrorHttp } = require('../middleware/errors');
+const { texto, entero, id } = require('../middleware/validate');
+const { COORDINACION } = require('../middleware/auth');
 
-// Crear un comentario
+const datosDocente = async (cuerpo) => {
+  const d = cuerpo || {};
+  const datos = {
+    name: texto(d.name, 'el nombre'),
+    lastname: texto(d.lastname, 'el apellido'),
+    phone: texto(d.phone, 'el teléfono'),
+    specialism: entero(d.specialism, 'especialidad', 1, 2147483647),
+    degree: texto(d.degree, 'el grado académico')
+  };
+  if (!await Specialism.findByPk(datos.specialism)) throw new ErrorHttp(400, 'Esa especialidad no existe.');
+  return datos;
+};
+
+const buscar = async (valor, opciones) => {
+  const docente = await Teacher.findByPk(id(valor), opciones);
+  if (!docente) throw new ErrorHttp(404, 'Ese docente ya no existe.');
+  return docente;
+};
+
 const createTeacher = async (req, res) => {
-  try {
-    const teacher = await Teacher.create(req.body);
-    res.status(201).json(teacher);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(201).json(await Teacher.create(await datosDocente(req.body)));
 };
 
-// Obtener todos los comentarios
 const getAllTeachers = async (req, res) => {
-  try {
-    const teachers = await Teacher.findAll();
-    res.status(200).json(teachers);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(200).json(await Teacher.findAll({ order: [['id', 'ASC']] }));
 };
 
-// Obtener un comentario por ID
 const getTeacherById = async (req, res) => {
-  try {
-    const teacher = await Teacher.findByPk(req.params.id);
-    if (teacher) {
-      res.status(200).json(teacher);
-    } else {
-      res.status(404).json({ error: 'Teacher not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(200).json(await buscar(req.params.id));
 };
 
-// Actualizar un comentario
 const updateTeacher = async (req, res) => {
-  try {
-    const [updated] = await Teacher.update(req.body, {
-      where: { id: req.params.id }
-    });
-    if (updated) {
-      const updatedTeacher = await Teacher.findByPk(req.params.id);
-      res.status(200).json(updatedTeacher);
-    } else {
-      res.status(404).json({ error: 'Teacher not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const docente = await buscar(req.params.id);
+  res.status(200).json(await docente.update(await datosDocente(req.body)));
 };
 
-// Eliminar un comentario
+/** Sus horas quedan sin docente y su cuenta se elimina con él */
 const deleteTeacher = async (req, res) => {
-  try {
-    const deleted = await Teacher.destroy({
-      where: { id: req.params.id }
-    });
-    if (deleted) {
-      res.status(204).json();
-    } else {
-      res.status(404).json({ error: 'Teacher not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  if (id(req.params.id) === COORDINACION) throw new ErrorHttp(409, 'La cuenta de coordinación no se puede eliminar.');
+  await connection.transaction(async (transaction) => {
+    const docente = await buscar(req.params.id, { transaction });
+    await Schedule.update({ teacherId: null }, { where: { teacherId: docente.id }, transaction });
+    await User.destroy({ where: { idTeacherAssociated: docente.id }, transaction });
+    await docente.destroy({ transaction });
+  });
+  res.status(204).end();
 };
 
-module.exports = {
-  createTeacher,
-  getAllTeachers,
-  getTeacherById,
-  updateTeacher,
-  deleteTeacher
-};
+module.exports = { datosDocente, createTeacher, getAllTeachers, getTeacherById, updateTeacher, deleteTeacher };

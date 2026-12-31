@@ -1,76 +1,46 @@
-const { Subject } = require('../models');
+const { Subject, Schedule, connection } = require('../models');
+const { ErrorHttp } = require('../middleware/errors');
+const { texto, entero, id, booleano } = require('../middleware/validate');
 
-// Crear un comentario
+const datosMateria = (d) => ({
+  name: texto(d.name, 'el nombre'),
+  credits: entero(d.credits, 'créditos', 0),
+  hours: entero(d.hours, 'horas por semana', 1, 50),
+  grade: entero(d.grade, 'grado', 1, 20),
+  state: d.state === undefined ? true : booleano(d.state)
+});
+
+const buscar = async (valor, opciones) => {
+  const materia = await Subject.findByPk(id(valor), opciones);
+  if (!materia) throw new ErrorHttp(404, 'Esa materia ya no existe.');
+  return materia;
+};
+
 const createSubject = async (req, res) => {
-  try {
-    const subject = await Subject.create(req.body);
-    res.status(201).json(subject);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(201).json(await Subject.create(datosMateria(req.body)));
 };
 
-// Obtener todos los comentarios
 const getAllSubjects = async (req, res) => {
-  try {
-    const subjects = await Subject.findAll();
-    res.status(200).json(subjects);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(200).json(await Subject.findAll({ order: [['id', 'ASC']] }));
 };
 
-// Obtener un comentario por ID
 const getSubjectById = async (req, res) => {
-  try {
-    const subject = await Subject.findByPk(req.params.id);
-    if (subject) {
-      res.status(200).json(Subject);
-    } else {
-      res.status(404).json({ error: 'Subject not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(200).json(await buscar(req.params.id));
 };
 
-// Actualizar un comentario
 const updateSubject = async (req, res) => {
-  try {
-    const [updated] = await Subject.update(req.body, {
-      where: { id: req.params.id }
-    });
-    if (updated) {
-      const updatedSubject = await Subject.findByPk(req.params.id);
-      res.status(200).json(updatedSubject);
-    } else {
-      res.status(404).json({ error: 'Subject not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const materia = await buscar(req.params.id);
+  res.status(200).json(await materia.update(datosMateria(req.body)));
 };
 
-// Eliminar un comentario
+/** Las horas que la usaban quedan sin materia */
 const deleteSubject = async (req, res) => {
-  try {
-    const deleted = await Subject.destroy({
-      where: { id: req.params.id }
-    });
-    if (deleted) {
-      res.status(204).json();
-    } else {
-      res.status(404).json({ error: 'Subject not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  await connection.transaction(async (transaction) => {
+    const materia = await buscar(req.params.id, { transaction });
+    await Schedule.update({ subjectId: null }, { where: { subjectId: materia.id }, transaction });
+    await materia.destroy({ transaction });
+  });
+  res.status(204).end();
 };
 
-module.exports = {
-  createSubject,
-  getAllSubjects,
-  getSubjectById,
-  updateSubject,
-  deleteSubject
-};
+module.exports = { createSubject, getAllSubjects, getSubjectById, updateSubject, deleteSubject };
