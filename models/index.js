@@ -1,63 +1,32 @@
+require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 const Sequelize = require('sequelize');
-const config = require('../config/config.json');
+
+// Las variables de entorno mandan; config/config.json queda como respaldo
+const archivo = path.join(__dirname, '../config/config.json');
+const local = fs.existsSync(archivo) ? JSON.parse(fs.readFileSync(archivo, 'utf8')).development : {};
+const env = process.env;
+
 const sequelize = new Sequelize(
-    config.development.database,
-    config.development.username,
-    config.development.password,
+    env.DB_NAME || local.database,
+    env.DB_USER || local.username,
+    env.DB_PASSWORD ?? local.password,
     {
-        host: config.development.host,
-        dialect: config.development.dialect,
+        host: env.DB_HOST || local.host,
+        port: env.DB_PORT || local.port || 3306,
+        dialect: local.dialect || 'mysql',
+        logging: false
     }
 );
 
-const db = {};
-db.Sequelize = Sequelize;
-db.connection = sequelize;
+const db = { Sequelize, connection: sequelize };
 
-db.Specialism = require('./Specialism')(sequelize, Sequelize)
-db.Teacher = require('./Teacher')(sequelize, Sequelize);
-db.Group = require('./Group')(sequelize, Sequelize);
-db.Subject = require('./Subject')(sequelize, Sequelize);
-db.Schedule = require('./Schedule')(sequelize, Sequelize);
-db.User = require('./User')(sequelize, Sequelize);
-
-if(db.Specialism.associate) {
-    db.Specialism.associate(db)
+for (const nombre of ['Specialism', 'Teacher', 'Group', 'Subject', 'Schedule', 'User']) {
+    db[nombre] = require(`./${nombre}`)(sequelize, Sequelize);
 }
-if(db.Teacher.associate) {
-    db.Teacher.associate(db)
+for (const modelo of [db.Specialism, db.Teacher, db.Group, db.Subject, db.Schedule, db.User]) {
+    if (modelo.associate) modelo.associate(db);
 }
-if(db.Group.associate) {
-    db.Group.associate(db)
-}
-if(db.Subject.associate) {
-    db.Subject.associate(db)
-}
-if(db.Schedule.associate) {
-    db.Schedule.associate(db)
-}if(db.Teacher.associate) {
-    db.Teacher.associate(db)
-}
-
-if(db.User.associate) {
-    db.User.associate(db)
-}
-
-
-// Sincronizar tablas en el orden correcto
-async function syncTables() {
-    await db.Specialism.sync();
-    await db.Teacher.sync();
-    await db.Group.sync();
-    await db.Subject.sync();
-    await db.Schedule.sync();
-    await db.User.sync();
-}
-
-syncTables().then(() => {
-    console.log('Tablas sincronizadas correctamente.');
-}).catch((error) => {
-    console.error('Error al sincronizar tablas:', error);
-});
 
 module.exports = db;

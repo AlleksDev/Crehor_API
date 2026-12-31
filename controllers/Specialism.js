@@ -1,76 +1,33 @@
-const { Specialism } = require('../models');
+const { Specialism, Teacher } = require('../models');
+const { ErrorHttp } = require('../middleware/errors');
+const { texto, id } = require('../middleware/validate');
 
-// Crear un comentario
+const buscar = async (valor) => {
+  const especialidad = await Specialism.findByPk(id(valor));
+  if (!especialidad) throw new ErrorHttp(404, 'Esa especialidad ya no existe.');
+  return especialidad;
+};
+
 const createSpecialism = async (req, res) => {
-  try {
-    const specialism = await Specialism.create(req.body);
-    res.status(201).json(specialism);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(201).json(await Specialism.create({ name: texto(req.body.name, 'el nombre') }));
 };
 
-// Obtener todos los comentarios
 const getAllSpecialisms = async (req, res) => {
-  try {
-    const specialisms = await Specialism.findAll();
-    res.status(200).json(specialisms);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  res.status(200).json(await Specialism.findAll({ order: [['id', 'ASC']] }));
 };
 
-// Obtener un comentario por ID
-const getSpecialismById = async (req, res) => {
-  try {
-    const specialism = await Specialism.findByPk(req.params.id);
-    if (specialism) {
-      res.status(200).json(specialism);
-    } else {
-      res.status(404).json({ error: 'Specialism not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
-
-// Actualizar un comentario
 const updateSpecialism = async (req, res) => {
-  try {
-    const [updated] = await Specialism.update(req.body, {
-      where: { id: req.params.id }
-    });
-    if (updated) {
-      const updatedSpecialism = await Specialism.findByPk(req.params.id);
-      res.status(200).json(updatedSpecialism);
-    } else {
-      res.status(404).json({ error: 'Specialism not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const especialidad = await buscar(req.params.id);
+  res.status(200).json(await especialidad.update({ name: texto(req.body.name, 'el nombre') }));
 };
 
-// Eliminar un comentario
 const deleteSpecialism = async (req, res) => {
-  try {
-    const deleted = await Specialism.destroy({
-      where: { id: req.params.id }
-    });
-    if (deleted) {
-      res.status(204).json();
-    } else {
-      res.status(404).json({ error: 'Specialism not found' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  const especialidad = await buscar(req.params.id);
+  if (await Teacher.count({ where: { specialism: especialidad.id } })) {
+    throw new ErrorHttp(409, 'Hay docentes con esa especialidad. Cámbiala primero.');
   }
+  await especialidad.destroy();
+  res.status(204).end();
 };
 
-module.exports = {
-  createSpecialism,
-  getAllSpecialisms,
-  getSpecialismById,
-  updateSpecialism,
-  deleteSpecialism
-};
+module.exports = { createSpecialism, getAllSpecialisms, updateSpecialism, deleteSpecialism };

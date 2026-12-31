@@ -1,24 +1,20 @@
 const express = require('express');
-const cors = require('cors')
-const bodyParser = require('body-parser');
-const specialism = require('./routes/Specialism');
-const teacher = require('./routes/Teacher');
-const subject = require('./routes/Subject');
-const group = require('./routes/Group');
-const schedule = require('./routes/Schedule');
-const user = require('./routes/User')
+const cors = require('cors');
+const { noEncontrado, manejarErrores } = require('./middleware/errors');
 
 const app = express();
 
 app.use(cors());
+app.use(express.json());
 
-app.use(bodyParser.json());
+app.use('/', require('./routes/User'));
+app.use('/', require('./routes/Specialism'));
+app.use('/', require('./routes/Teacher'));
+app.use('/', require('./routes/Subject'));
+app.use('/', require('./routes/Group'));
+app.use('/', require('./routes/Schedule'));
 
-app.use('/', specialism)
-app.use('/', teacher)
-app.use('/',subject)
-app.use('/', group)
-app.use('/',schedule)
-app.use('/', user)
+app.use(noEncontrado);
+app.use(manejarErrores);
 
-module.exports = app; 
+module.exports = app;
