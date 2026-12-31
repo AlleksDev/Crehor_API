@@ -1,16 +1,23 @@
+require('dotenv').config();
 const http = require('http');
-const app = require('./app');
-const {connection} = require('./models');
 
-const PORT = 3000;
-connection.sync() // Sincroniza los modelos con la base de datos
+if (!process.env.SECRET_KEY) {
+  console.error('Falta SECRET_KEY. Copia .env.example como .env y define una clave.');
+  process.exit(1);
+}
+
+const app = require('./app');
+const { connection } = require('./models');
+
+const PORT = process.env.PORT || 3000;
+
+connection.sync() // Crea las tablas que falten; no modifica las existentes
   .then(() => {
-    console.log('Conexión con la base de datos exitosa y modelos sincronizados.');
-    const server = http.createServer(app);
-    server.listen(PORT, () => {
+    http.createServer(app).listen(PORT, () => {
       console.log(`Servidor corriendo en el puerto ${PORT}`);
     });
   })
   .catch((error) => {
-    console.error('Error al sincronizar con la base de datos:', error);
+    console.error('Error al conectar con la base de datos:', error.message);
+    process.exit(1);
   });
