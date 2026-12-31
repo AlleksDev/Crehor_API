@@ -1,86 +1,99 @@
-require('dotenv').config();
-const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
-const { User, Teacher } = require('../models');
+const { User, Teacher, Specialism, connection } = require('../models');
+const { ErrorHttp } = require('../middleware/errors');
+const { texto } = require('../middleware/validate');
+const { COORDINACION, crearToken } = require('../middleware/auth');
+const { datosDocente } = require('./Teacher');
 
-const secretKey = process.env.SECRET_KEY; 
+const DOMINIO = 'crehor.com';
 
-// Registrar un nuevo usuario
-const registerUser = async (req, res) => {
-    try {
-        const { username, password, isTeacher, teacher } = req.body;
-    
-        // Encriptar la contraseña
-        const hashedPassword = await bcrypt.hash(password, 10);
-    
-        let teacherId = 16;
-    
-        // Si se proporciona el objeto teacher en el body, creamos el Teacher
-        if (isTeacher) {
-          const newTeacher = await Teacher.create(teacher);
-          teacherId = newTeacher.id; // Obtenemos el ID del Teacher creado
-        }
-    
-        // Crear el usuario con el idTeacherAssociated correspondiente
-        const user = await User.create({
-          username,
-          password: hashedPassword,
-          idTeacherAssociated: teacherId
-        });
-    
-        res.status(201).json(user);
-      } catch (error) {
-        console.error('Error al registrar el usuario:', error);
-        res.status(500).json({ error: error.message });
-      }
+const contrasena = (valor) => {
+  if (typeof valor !== 'string' || valor.length < 6) {
+    throw new ErrorHttp(400, 'La contraseña debe tener al menos 6 caracteres.');
+  }
+  // bcrypt ignora lo que pase de 72 bytes
+  if (Buffer.byteLength(valor) > 72) throw new ErrorHttp(400, 'La contraseña es demasiado larga.');
+  return bcrypt.hash(valor, 10);
 };
 
-// Inicio de sesión de usuario
-const loginUser = async (req, res) => {
-  try {
-    const { username, password } = req.body;
+const existe = (username, transaction) => User.findOne({ where: { username }, transaction });
 
-    const user = await User.findOne({ where: { username } });
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
+const enCorreo = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '');
 
-    // Comparar la contraseña proporcionada con el hash almacenado
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return res.status(400).json({ error: 'Invalid credentials' });
-    }
-
-    // Generar un token JWT
-    const token = jwt.sign({ id: user.id, role: user.role, teachId: user.idTeacherAssociated }, secretKey, {
-      expiresIn: '1h' // Token expira en 1 hora
-    });
-
-    res.status(200).json({ token });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+/** maria@crehor.com; si ya existe, maria.gonzalez@crehor.com; después maria.gonzalez2@... */
+const correoDisponible = async (docente, transaction) => {
+  const nombre = enCorreo(docente.name).slice(0, 16) || 'docente';
+  const completo = `${nombre}.${enCorreo(docente.lastname).slice(0, 16)}`.replace(/\.$/, '');
+  for (let i = 0; ; i++) {
+    const usuario = i === 0 ? nombre : i === 1 ? completo : `${completo}${i}`;
+    const correo = `${usuario}@${DOMINIO}`;
+    if (!await existe(correo, transaction)) return correo;
   }
 };
 
-// Middleware para verificar el token
-const verifyToken = (req, res, next) => {
-  const token = req.headers['authorization'] || req.headers['x-access-token'];
-  if (!token) {
-    return res.status(403).json({ message: 'No token provided.' });
-  }
+/**
+ * POST /users (público). Quien se registra solo entra como docente:
+ * puede consultar, y ve su semana cuando coordinación le asigne clases.
+ */
+const signUp = async (req, res) => {
+  const username = texto(req.body.username, 'el correo', 50).toLowerCase();
+  const password = await contrasena(req.body.password);
+  const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
+  const [name, ...resto] = (fullName || username.split('@')[0]).split(/\s+/);
 
-  jwt.verify(token.split(' ')[1], secretKey, (err, decoded) => { // Asegúrate de que el token esté correctamente formateado
-    if (err) {
-      return res.status(500).json({ message: 'Failed to authenticate token.' });
-    }
-    req.userId = decoded.id;
-    req.userRole = decoded.role;
-    next();
+  const user = await connection.transaction(async (transaction) => {
+    if (await existe(username, transaction)) throw new ErrorHttp(409, 'Ya existe una cuenta con ese correo.');
+    const especialidad = await Specialism.findOne({ order: [['id', 'ASC']], transaction })
+      || await Specialism.create({ name: 'General' }, { transaction });
+    const teacher = await Teacher.create({
+      name: name.slice(0, 255),
+      lastname: resto.join(' ').slice(0, 255),
+      phone: '',
+      specialism: especialidad.id,
+      degree: 'Sin especificar'
+    }, { transaction });
+    return User.create({ username, password, idTeacherAssociated: teacher.id }, { transaction });
   });
+
+  res.status(201).json({ id: user.id, username: user.username, teachId: user.idTeacherAssociated });
 };
 
-module.exports = {
-  registerUser,
-  loginUser,
-  verifyToken
+/**
+ * POST /register (solo coordinación).
+ * Con isTeacher crea al docente y su cuenta, y responde con el docente más su usuario.
+ * Sin isTeacher crea otra cuenta de coordinación.
+ */
+const registerUser = async (req, res) => {
+  const { isTeacher, teacher } = req.body;
+  const password = await contrasena(req.body.password);
+
+  if (!isTeacher) {
+    const username = texto(req.body.username, 'el correo', 50).toLowerCase();
+    if (await existe(username)) throw new ErrorHttp(409, 'Ya existe una cuenta con ese correo.');
+    const user = await User.create({ username, password, idTeacherAssociated: COORDINACION });
+    return res.status(201).json({ id: user.id, username, teachId: COORDINACION });
+  }
+
+  const datos = await datosDocente(teacher);
+  const respuesta = await connection.transaction(async (transaction) => {
+    const docente = await Teacher.create(datos, { transaction });
+    const username = await correoDisponible(docente, transaction);
+    await User.create({ username, password, idTeacherAssociated: docente.id }, { transaction });
+    return { ...docente.toJSON(), username };
+  });
+  res.status(201).json(respuesta);
 };
+
+/** Mismo mensaje si falla el correo o la contraseña, para no revelar qué cuentas existen */
+const loginUser = async (req, res) => {
+  const { username, password } = req.body;
+  const user = typeof username === 'string' && typeof password === 'string'
+    ? await existe(username.trim())
+    : null;
+  if (!user || !await bcrypt.compare(password, user.password)) {
+    throw new ErrorHttp(401, 'El correo o la contraseña no coinciden.');
+  }
+  res.status(200).json({ token: crearToken(user) });
+};
+
+module.exports = { signUp, registerUser, loginUser };
