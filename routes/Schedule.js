@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const schedule = require('../controllers/Schedule');
-const { verifyToken } = require('../controllers/User');
+const { asincrono } = require('../middleware/errors');
+const { verifyToken, soloCoordinacion } = require('../middleware/auth');
 
-router.get('/schedules/:groupId', verifyToken, schedule.getSchedulesByGroup);
-router.get('/schedules/teacher/:teacherId', verifyToken, schedule.getSchedulesByTeacher)
-router.post('/schedules/:groupId', verifyToken, schedule.setSchedulesByGroup);
+router.get('/schedules/teacher/:teacherId', verifyToken, asincrono(schedule.getSchedulesByTeacher));
+router.get('/schedules/:groupId', verifyToken, asincrono(schedule.getSchedulesByGroup));
+router.post('/schedules/:groupId', verifyToken, soloCoordinacion, asincrono(schedule.setSchedulesByGroup));
 
 module.exports = router;
